@@ -56,6 +56,14 @@ export const FileIcon = () => (
   </svg>
 )
 
+export const ImageIcon = () => (
+  <svg {...base}>
+    <rect x="2" y="3" width="12" height="10" rx="1.5" />
+    <circle cx="5.5" cy="6.5" r="1" />
+    <path d="M14 10.5l-3.5-3.5L4 13" />
+  </svg>
+)
+
 export const CopyIcon = () => (
   <svg {...base}>
     <rect x="5" y="5" width="8" height="8" rx="1.5" />

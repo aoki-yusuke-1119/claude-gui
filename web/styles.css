@@ -1224,15 +1224,105 @@ kbd {
 
 /* ターミナル */
 
-.terminal-toggle {
+.composer-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
   font-size: 12px;
   padding: 3px 10px;
   color: var(--muted);
 }
 
-.terminal-toggle.active {
+.composer-button.active {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+/* 入力欄に画像をドラッグしている間 */
+.composer.drag-over textarea {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+
+.composer-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.composer-image {
+  position: relative;
+}
+
+.composer-image img {
+  display: block;
+  height: 64px;
+  max-width: 160px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+
+.composer-image-remove {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.composer-image-remove svg {
+  width: 10px;
+  height: 10px;
+}
+
+/* 発言に添付した画像 */
+.bubble-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bubble-images.with-text {
+  margin-bottom: 6px;
+}
+
+.bubble-images img {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+
+.image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: rgba(0, 0, 0, 0.75);
+  cursor: zoom-out;
+}
+
+.image-viewer img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
 }
 
 .terminal {

@@ -14,13 +14,17 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 
-import type {
-  DisplayItem,
-  PermissionDecision,
-  PermissionModeOption,
-  PermissionRequest,
-  TabInfo,
-  TabLiveState,
+import {
+  type DisplayItem,
+  type ImageInput,
+  isImageMediaType,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGES_PER_MESSAGE,
+  type PermissionDecision,
+  type PermissionModeOption,
+  type PermissionRequest,
+  type TabInfo,
+  type TabLiveState,
 } from '../shared/protocol'
 import { convertHistoryMessage, convertSdkMessage, notice } from './convert'
 import { errorMessage, HttpError } from './errors'
@@ -36,6 +40,45 @@ export const PERMISSION_MODES: PermissionModeOption[] = ['default', 'acceptEdits
 
 export function isPermissionMode(value: unknown): value is PermissionModeOption {
   return PERMISSION_MODES.includes(value as PermissionModeOption)
+}
+
+const MAX_IMAGE_BASE64_LENGTH = Math.ceil(MAX_IMAGE_BYTES / 3) * 4
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
+
+// 画面から届いた添付画像を検証する（縮小などは画面側で済ませている）
+export function parseImageInputs(value: unknown): ImageInput[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > MAX_IMAGES_PER_MESSAGE) {
+    throw new HttpError(400, `画像は1回に ${MAX_IMAGES_PER_MESSAGE} 枚まで添付できます`)
+  }
+  return value.map((item: unknown) => {
+    const { mediaType, data } = (item ?? {}) as Record<string, unknown>
+    if (
+      !isImageMediaType(mediaType) ||
+      typeof data !== 'string' ||
+      data.length > MAX_IMAGE_BASE64_LENGTH ||
+      !BASE64_PATTERN.test(data)
+    ) {
+      throw new HttpError(400, '添付できない画像が含まれています')
+    }
+    return { mediaType, data }
+  })
+}
+
+// Messages API の画像ブロック（@anthropic-ai/sdk の型は入っていないので必要な分だけ定義する）
+type UserContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }
+
+function userContent(text: string, images: ImageInput[]): string | UserContentBlock[] {
+  if (images.length === 0) return text
+  return [
+    ...images.map((image): UserContentBlock => ({
+      type: 'image',
+      source: { type: 'base64', media_type: image.mediaType, data: image.data },
+    })),
+    ...(text ? [{ type: 'text', text } as const] : []),
+  ]
 }
 
 // query() に渡す入力ストリーム。送信のたびに push し、CLI プロセスは会話をまたいで使い回す
@@ -96,6 +139,8 @@ export class ChatSession {
   private backgroundTasks = 0
   // CLI からセッション状態（idle / running）の通知が届くか
   private stateEvents = false
+  // 会話中の画像（送信したもの・履歴にあるもの）。画面には ID だけを渡し、画像は別のリクエストで返す
+  private readonly images = new Map<string, ImageInput>()
 
   constructor(
     readonly tabId: string,
@@ -127,15 +172,27 @@ export class ChatSession {
     }
   }
 
-  async send(text: string): Promise<void> {
+  image(imageId: string): ImageInput | undefined {
+    return this.images.get(imageId)
+  }
+
+  async send(text: string, images: ImageInput[] = []): Promise<void> {
     await this.ensureLoaded()
     this.clearIdleTimer()
-    this.append([{ kind: 'user', id: `local:${randomUUID()}`, text }])
+    const imageIds = images.map(this.registerImage)
+    this.append([
+      {
+        kind: 'user',
+        id: `local:${randomUUID()}`,
+        text,
+        ...(imageIds.length > 0 ? { images: imageIds } : {}),
+      },
+    ])
     // 終了処理中の CLI に送ると届かずに消えるので、その場合は起動し直す
     const running = this.running && !this.running.closing ? this.running : this.start()
     running.queue.push({
       type: 'user',
-      message: { role: 'user', content: text },
+      message: { role: 'user', content: userContent(text, images) },
       parent_tool_use_id: null,
     })
     this.setBusy(true)
@@ -205,7 +262,9 @@ export class ChatSession {
     if (!sessionId) return
     try {
       const messages = await getSessionMessages(sessionId, { dir: repoPath(repo) })
-      let history = messages.flatMap(convertHistoryMessage)
+      let history = messages.flatMap((message) =>
+        convertHistoryMessage(message, this.registerImage)
+      )
       if (history.length > HISTORY_LIMIT) {
         history = [
           notice(`古いメッセージ ${history.length - HISTORY_LIMIT} 件は表示を省略しています`),
@@ -371,6 +430,12 @@ export class ChatSession {
     } catch (error) {
       console.error(`[${this.tabId}] セッション名の同期に失敗しました`, error)
     }
+  }
+
+  private registerImage = (image: ImageInput): string => {
+    const imageId = randomUUID()
+    this.images.set(imageId, image)
+    return imageId
   }
 
   private append(items: DisplayItem[]): void {

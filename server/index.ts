@@ -13,7 +13,7 @@ export { ROOT_DIR }
 import { errorMessage, HttpError } from './errors'
 import { addClient, broadcast, sendTo } from './hub'
 import { assertRepo, listRepos, listTree, openEntry, repoPath, trashEntry } from './repos'
-import { isPermissionMode, SessionManager } from './session'
+import { isPermissionMode, parseImageInputs, SessionManager } from './session'
 import { TabStore } from './tabs'
 import { TerminalManager } from './terminal'
 import {
@@ -50,6 +50,14 @@ const MIME_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
   '.json': 'application/json',
   '.woff2': 'font/woff2',
+}
+
+// JSON ではなくそのまま返すレスポンス（添付画像）
+class BinaryBody {
+  constructor(
+    readonly contentType: string,
+    readonly body: Buffer
+  ) {}
 }
 
 function isAllowedHost(value: string): boolean {
@@ -216,6 +224,12 @@ async function handleApi(req: http.IncomingMessage, url: URL): Promise<unknown> 
   if (method === 'POST' && route === '/api/tabs') {
     return { tab: await createTab(await readJson(req)) }
   }
+  const image = route.match(/^\/api\/tabs\/([\w-]+)\/images\/([\w-]+)$/)
+  if (image && method === 'GET') {
+    const found = sessions.get(image[1]).image(image[2])
+    if (!found) throw new HttpError(404, '画像が見つかりません')
+    return new BinaryBody(found.mediaType, Buffer.from(found.data, 'base64'))
+  }
   const tabId = route.match(/^\/api\/tabs\/([\w-]+)$/)?.[1]
   if (tabId && method === 'PATCH') {
     return { tab: await updateTab(tabId, await readJson(req)) }
@@ -269,6 +283,16 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   }
   try {
     const result = await handleApi(req, url)
+    if (result instanceof BinaryBody) {
+      res.writeHead(200, {
+        'Content-Type': result.contentType,
+        'X-Content-Type-Options': 'nosniff',
+        // 画像 ID は毎回新しく振るので、同じ URL の中身は変わらない
+        'Cache-Control': 'private, max-age=86400, immutable',
+      })
+      res.end(result.body)
+      return
+    }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify(result))
   } catch (error) {
@@ -353,9 +377,11 @@ async function handleClientMessage(ws: WebSocket, message: ClientMessage): Promi
     case 'subscribe':
       sendTo(ws, { type: 'snapshot', tabId: message.tabId, state: await session.snapshot() })
       return
-    case 'send':
-      if (message.text.trim()) await session.send(message.text)
+    case 'send': {
+      const images = parseImageInputs(message.images)
+      if (message.text.trim() || images.length > 0) await session.send(message.text, images)
       return
+    }
     case 'interrupt':
       await session.interrupt()
       return

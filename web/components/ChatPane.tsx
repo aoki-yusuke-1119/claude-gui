@@ -1,4 +1,4 @@
-import { type PointerEvent, type RefObject, useLayoutEffect, useRef } from 'react'
+import { type PointerEvent, type RefObject, useEffect, useLayoutEffect, useRef } from 'react'
 
 import type {
   ClientMessage,
@@ -7,6 +7,7 @@ import type {
   TabInfo,
   TabLiveState,
 } from '../../shared/protocol'
+import type { DraftImage } from '../images'
 import { Composer } from './Composer'
 import { EditableTitle } from './EditableTitle'
 import { CloseIcon, CopyIcon } from './icons'
@@ -33,8 +34,13 @@ interface Props {
   repoDir: string
   connected: boolean
   draft: string
+  draftImages: DraftImage[]
   textareaRef: RefObject<HTMLTextAreaElement | null>
   onDraftChange: (value: string) => void
+  onAddImages: (files: File[]) => void
+  onRemoveImage: (key: number) => void
+  onPreviewImage: (src: string) => void
+  onNotice: (message: string) => void
   onSend: () => void
   onInterrupt: () => void
   onRespond: (requestId: string, decision: PermissionDecision) => void
@@ -63,6 +69,18 @@ export function ChatPane(props: Props) {
     const el = scrollRef.current
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
   }, [tab.id, live?.items, live?.streaming, live?.pending, live?.busy])
+
+  // 添付画像は表示した後に読み込まれて高さが変わるので、最下部を見ているときは追従し直す
+  // （load は親に伝わらないので capture で受ける）
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onLoad = () => {
+      if (stickToBottom.current) el.scrollTop = el.scrollHeight
+    }
+    el.addEventListener('load', onLoad, true)
+    return () => el.removeEventListener('load', onLoad, true)
+  }, [])
 
   return (
     <div className="chat">
@@ -112,7 +130,12 @@ export function ChatPane(props: Props) {
       >
         {live ? (
           <>
-            <MessageList live={live} repoDir={repoDir} />
+            <MessageList
+              tabId={tab.id}
+              live={live}
+              repoDir={repoDir}
+              onPreviewImage={props.onPreviewImage}
+            />
             {live.pending.map((request) => (
               <PermissionCard
                 key={request.requestId}
@@ -129,10 +152,15 @@ export function ChatPane(props: Props) {
       <Composer
         repo={tab.repo}
         value={props.draft}
+        images={props.draftImages}
         busy={live?.busy ?? false}
         connected={props.connected && live !== undefined}
         textareaRef={props.textareaRef}
         onChange={props.onDraftChange}
+        onAddImages={props.onAddImages}
+        onRemoveImage={props.onRemoveImage}
+        onPreviewImage={props.onPreviewImage}
+        onNotice={props.onNotice}
         onSend={props.onSend}
         onInterrupt={props.onInterrupt}
         terminalOpen={props.terminalOpen}
