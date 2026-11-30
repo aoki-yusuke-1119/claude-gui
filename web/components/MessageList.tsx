@@ -1,6 +1,7 @@
 import { memo, type ReactNode, useMemo } from 'react'
 
 import type { DisplayItem, TabLiveState } from '../../shared/protocol'
+import { api } from '../api'
 import { Markdown } from './Markdown'
 import { ToolCard } from './ToolCard'
 
@@ -37,13 +38,21 @@ function formatResult(item: Extract<DisplayItem, { kind: 'result' }>): string {
 }
 
 interface ItemListProps {
+  tabId: string
   items: DisplayItem[]
   busy: boolean
   repoDir: string
+  onPreviewImage: (src: string) => void
 }
 
 // ストリーミングの差分では items が変わらないので、ここは描き直さない
-const ItemList = memo(function ItemList({ items, busy, repoDir }: ItemListProps) {
+const ItemList = memo(function ItemList({
+  tabId,
+  items,
+  busy,
+  repoDir,
+  onPreviewImage,
+}: ItemListProps) {
   const { results, children, topLevel } = useMemo(() => groupItems(items), [items])
 
   const render = (item: DisplayItem): ReactNode => {
@@ -51,7 +60,25 @@ const ItemList = memo(function ItemList({ items, busy, repoDir }: ItemListProps)
       case 'user':
         return (
           <div key={item.id} className="msg user">
-            <div className="bubble">{item.text}</div>
+            <div className="bubble">
+              {item.images && item.images.length > 0 && (
+                <div className={`bubble-images${item.text ? ' with-text' : ''}`}>
+                  {item.images.map((imageId) => {
+                    const src = api.imageUrl(tabId, imageId)
+                    return (
+                      <img
+                        key={imageId}
+                        src={src}
+                        alt="添付画像"
+                        title="クリックで拡大"
+                        onClick={() => onPreviewImage(src)}
+                      />
+                    )
+                  })}
+                </div>
+              )}
+              {item.text}
+            </div>
           </div>
         )
       case 'assistant':
@@ -114,15 +141,28 @@ const ItemList = memo(function ItemList({ items, busy, repoDir }: ItemListProps)
 })
 
 interface Props {
+  tabId: string
   live: TabLiveState
   repoDir: string
+  onPreviewImage: (src: string) => void
 }
 
 // 他のタブの更新で App が再描画されても、このタブの状態が同じなら描き直さない
-export const MessageList = memo(function MessageList({ live, repoDir }: Props) {
+export const MessageList = memo(function MessageList({
+  tabId,
+  live,
+  repoDir,
+  onPreviewImage,
+}: Props) {
   return (
     <div className="messages">
-      <ItemList items={live.items} busy={live.busy} repoDir={repoDir} />
+      <ItemList
+        tabId={tabId}
+        items={live.items}
+        busy={live.busy}
+        repoDir={repoDir}
+        onPreviewImage={onPreviewImage}
+      />
       {live.streaming && (
         <div className="msg assistant streaming">
           <Markdown text={live.streaming} />

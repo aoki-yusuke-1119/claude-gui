@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { SDKMessage, SessionMessage } from '@anthropic-ai/claude-agent-sdk'
 
-import type { DisplayItem } from '../shared/protocol'
+import { type DisplayItem, type ImageInput, isImageMediaType } from '../shared/protocol'
 
 // 巨大なツール入出力でブラウザが重くならないよう、表示用の文字列は切り詰める
 const MAX_TEXT_LENGTH = 20_000
@@ -17,17 +17,27 @@ const META_TAGS = [
 
 type ContentBlock = { type: string; [key: string]: unknown }
 
+// 画像を保持して ID を返す（画面はその ID で画像を取りに来る）
+export type RegisterImage = (image: ImageInput) => string
+
 export function notice(text: string, level: 'info' | 'error' = 'info'): DisplayItem {
   return { kind: 'notice', id: `notice:${randomUUID()}`, level, text }
 }
 
-export function convertHistoryMessage(message: SessionMessage): DisplayItem[] {
+export function convertHistoryMessage(
+  message: SessionMessage,
+  registerImage: RegisterImage
+): DisplayItem[] {
   const content = (message.message as { content?: unknown } | null)?.content
   if (message.type === 'assistant') {
     return assistantItems(message.uuid, content, message.parent_tool_use_id)
   }
   if (message.type === 'user') {
-    return userItems(message.uuid, content, message.parent_tool_use_id === null)
+    return userItems(
+      message.uuid,
+      content,
+      message.parent_tool_use_id === null ? registerImage : null
+    )
   }
   return []
 }
@@ -38,7 +48,7 @@ export function convertSdkMessage(message: SDKMessage): DisplayItem[] {
       return assistantItems(message.uuid, message.message.content, message.parent_tool_use_id)
     case 'user':
       // ユーザーの発言は送信時に追加済みなので、ツール結果だけを拾う
-      return userItems(message.uuid ?? randomUUID(), message.message.content, false)
+      return userItems(message.uuid ?? randomUUID(), message.message.content, null)
     case 'result': {
       const base = {
         kind: 'result',
@@ -115,8 +125,14 @@ function assistantItems(
   })
 }
 
-function userItems(uuid: string, content: unknown, includeText: boolean): DisplayItem[] {
-  return blocksOf(content).flatMap((block, i): DisplayItem[] => {
+// registerImage が null ならツール結果だけを拾う（ユーザーの発言は含めない）
+function userItems(
+  uuid: string,
+  content: unknown,
+  registerImage: RegisterImage | null
+): DisplayItem[] {
+  const images: string[] = []
+  const items = blocksOf(content).flatMap((block, i): DisplayItem[] => {
     const id = `${uuid}:${i}`
     if (block.type === 'tool_result') {
       return [
@@ -129,11 +145,32 @@ function userItems(uuid: string, content: unknown, includeText: boolean): Displa
         },
       ]
     }
-    if (!includeText) return []
+    if (!registerImage) return []
     if (block.type === 'text') return userTextItems(id, String(block.text ?? ''))
-    if (block.type === 'image') return [{ kind: 'user', id, text: '[画像]' }]
+    if (block.type === 'image') {
+      const image = base64Image(block)
+      if (!image) return [{ kind: 'user', id, text: '[画像]' }]
+      images.push(registerImage(image))
+    }
     return []
   })
+  if (images.length === 0) return items
+  // 画像は同じメッセージの発言にまとめて表示する（文章がなければ画像だけの発言にする）
+  const index = items.findIndex((item) => item.kind === 'user')
+  const target = items[index]
+  if (target?.kind === 'user') {
+    items[index] = { ...target, images: [...(target.images ?? []), ...images] }
+    return items
+  }
+  return [{ kind: 'user', id: `${uuid}:images`, text: '', images }, ...items]
+}
+
+function base64Image(block: ContentBlock): ImageInput | null {
+  const source = block.source as { type?: unknown; media_type?: unknown; data?: unknown } | null
+  if (source?.type !== 'base64' || typeof source.data !== 'string') return null
+  return isImageMediaType(source.media_type)
+    ? { mediaType: source.media_type, data: source.data }
+    : null
 }
 
 function userTextItems(id: string, text: string): DisplayItem[] {

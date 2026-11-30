@@ -7,23 +7,26 @@ import {
   useState,
 } from 'react'
 
-import type {
-  ClientMessage,
-  PastSession,
-  PermissionDecision,
-  PermissionModeOption,
-  RepoInfo,
+import {
+  type ClientMessage,
+  MAX_IMAGES_PER_MESSAGE,
+  type PastSession,
+  type PermissionDecision,
+  type PermissionModeOption,
+  type RepoInfo,
 } from '../shared/protocol'
 import { api } from './api'
 import { ChatPane } from './components/ChatPane'
 import { FileTree } from './components/FileTree'
 import { HistoryMenu } from './components/HistoryMenu'
 import { RefreshIcon } from './components/icons'
+import { ImageViewer } from './components/ImageViewer'
 import { TabBar } from './components/TabBar'
 import { UsagePanel } from './components/UsagePanel'
 import { copyText } from './clipboard'
 import { startDrag } from './drag'
 import { hasFiles } from './dropFiles'
+import { type DraftImage, prepareImage } from './images'
 import { Socket } from './socket'
 import { initialState, reducer } from './state'
 import { storage } from './storage'
@@ -31,6 +34,7 @@ import { emitTerminalEvent, isTerminalEvent } from './terminalBus'
 
 const MIN_LEFT_WIDTH = 180
 const MAX_LEFT_WIDTH = 720
+const NO_IMAGES: DraftImage[] = []
 
 function loadDrafts(): Record<string, string> {
   try {
@@ -46,6 +50,12 @@ export function App() {
   const [rootDir, setRootDir] = useState('')
   const [activeTabId, setActiveTabId] = useState<string | null>(() => storage.get('activeTabId'))
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts)
+  // 添付画像の下書き。大きくなり得るので保存はしない
+  const [draftImages, setDraftImages] = useState<Record<string, DraftImage[]>>({})
+  const draftImagesRef = useRef(draftImages)
+  draftImagesRef.current = draftImages
+  const [viewerSrc, setViewerSrc] = useState<string | null>(null)
+  const closeViewer = useCallback(() => setViewerSrc(null), [])
   const [treeRefresh, setTreeRefresh] = useState(0)
   const [toast, setToast] = useState<string | null>(null)
   const [leftWidth, setLeftWidth] = useState(() => Number(storage.get('leftWidth')) || 300)
@@ -85,7 +95,7 @@ export function App() {
   }, [showError])
 
   // ドロップを受け付けない場所にファイルを落としたとき、ブラウザがそのファイルを開いて画面が切り替わらないようにする。
-  // 受け付ける場所（ファイルツリー）は自分で preventDefault するので、ここには届いた時点で処理済みになっている
+  // 受け付ける場所（ファイルツリー・入力欄）は自分で preventDefault するので、ここには届いた時点で処理済みになっている
   useEffect(() => {
     const guard = (e: DragEvent) => {
       if (e.defaultPrevented || !hasFiles(e.dataTransfer)) return
@@ -186,6 +196,7 @@ export function App() {
     api.closeTab(id).then(() => {
       if (id === activeTab?.id) setActiveTabId(neighbor?.id ?? null)
       setDrafts(({ [id]: _, ...rest }) => rest)
+      setDraftImages(({ [id]: _, ...rest }) => rest)
     }, showError)
   }
 
@@ -206,14 +217,49 @@ export function App() {
 
   const send = () => {
     if (!activeTab) return
-    const text = (drafts[activeTab.id] ?? '').trim()
-    if (!text) return
-    if (!socketRef.current?.send({ type: 'send', tabId: activeTab.id, text })) {
+    const tabId = activeTab.id
+    const text = (drafts[tabId] ?? '').trim()
+    const images = draftImages[tabId] ?? []
+    if (!text && images.length === 0) return
+    const message: ClientMessage = {
+      type: 'send',
+      tabId,
+      text,
+      ...(images.length > 0
+        ? { images: images.map(({ mediaType, data }) => ({ mediaType, data })) }
+        : {}),
+    }
+    if (!socketRef.current?.send(message)) {
       showError('サーバーに接続していません')
       return
     }
-    setDraft(activeTab.id, '')
+    setDraft(tabId, '')
+    setDraftImages(({ [tabId]: _, ...rest }) => rest)
   }
+
+  // 貼り付け・ドロップ・ファイル選択で添付した画像を、送れる大きさに整えてから下書きに加える
+  const addImages = (tabId: string, files: File[]) => {
+    const room = MAX_IMAGES_PER_MESSAGE - (draftImagesRef.current[tabId]?.length ?? 0)
+    const tooMany = files.length > room
+    void Promise.allSettled(files.slice(0, Math.max(0, room)).map(prepareImage)).then((results) => {
+      const added = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
+      if (added.length > 0) {
+        setDraftImages((prev) => ({
+          ...prev,
+          [tabId]: [...(prev[tabId] ?? []), ...added].slice(0, MAX_IMAGES_PER_MESSAGE),
+        }))
+      }
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (failed) showError(failed.reason)
+      else if (tooMany) showError(`画像は1回に ${MAX_IMAGES_PER_MESSAGE} 枚まで添付できます`)
+    })
+  }
+
+  const removeImage = (tabId: string, key: number) =>
+    setDraftImages((prev) => ({
+      ...prev,
+      [tabId]: (prev[tabId] ?? []).filter((image) => image.key !== key),
+    }))
 
   const interrupt = useCallback(() => {
     if (!activeTab || !activeLive?.busy) return
@@ -396,8 +442,13 @@ export function App() {
             repoDir={repoDir}
             connected={state.connected}
             draft={drafts[activeTab.id] ?? ''}
+            draftImages={draftImages[activeTab.id] ?? NO_IMAGES}
             textareaRef={textareaRef}
             onDraftChange={(value) => setDraft(activeTab.id, value)}
+            onAddImages={(files) => addImages(activeTab.id, files)}
+            onRemoveImage={(key) => removeImage(activeTab.id, key)}
+            onPreviewImage={setViewerSrc}
+            onNotice={setToast}
             onSend={send}
             onInterrupt={interrupt}
             onRespond={respond}
@@ -427,6 +478,7 @@ export function App() {
           {toast}
         </div>
       )}
+      {viewerSrc && <ImageViewer src={viewerSrc} onClose={closeViewer} />}
     </div>
   )
 }

@@ -2,6 +2,24 @@
 
 export type PermissionModeOption = 'default' | 'acceptEdits' | 'auto' | 'plan'
 
+// チャットに添付できる画像の形式（Messages API が受け付けるもの）
+export const IMAGE_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const
+export type ImageMediaType = (typeof IMAGE_MEDIA_TYPES)[number]
+// 1回の送信で添付できる枚数
+export const MAX_IMAGES_PER_MESSAGE = 10
+// API の上限（1枚 5MB。base64 にすると 4/3 倍になる）に収まるよう、画像のバイト数をこれ以下にする
+export const MAX_IMAGE_BYTES = 3_600_000
+
+export function isImageMediaType(value: unknown): value is ImageMediaType {
+  return (IMAGE_MEDIA_TYPES as readonly unknown[]).includes(value)
+}
+
+export interface ImageInput {
+  mediaType: ImageMediaType
+  // base64
+  data: string
+}
+
 export interface RepoInfo {
   id: string
   name: string
@@ -40,7 +58,8 @@ export interface SlashCommandInfo {
 }
 
 export type DisplayItem =
-  | { kind: 'user'; id: string; text: string }
+  // images は添付画像の ID（/api/tabs/<タブ ID>/images/<画像 ID> で取得する）
+  | { kind: 'user'; id: string; text: string; images?: string[] }
   | { kind: 'assistant'; id: string; text: string; parentToolUseId: string | null }
   | { kind: 'thinking'; id: string; text: string; parentToolUseId: string | null }
   | {
@@ -98,7 +117,7 @@ export interface TabLiveState {
 
 export type ClientMessage =
   | { type: 'subscribe'; tabId: string }
-  | { type: 'send'; tabId: string; text: string }
+  | { type: 'send'; tabId: string; text: string; images?: ImageInput[] }
   | { type: 'interrupt'; tabId: string }
   | {
       type: 'permission_response'

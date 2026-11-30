@@ -65,6 +65,8 @@ export const api = {
   finishUpload: (uploadId: string, overwrite: boolean) =>
     request<{ ok: true }>('POST', `/api/uploads/${uploadId}/finish`, { overwrite }),
   cancelUpload: (uploadId: string) => request<{ ok: true }>('DELETE', `/api/uploads/${uploadId}`),
+  imageUrl: (tabId: string, imageId: string) =>
+    `/api/tabs/${encodeURIComponent(tabId)}/images/${encodeURIComponent(imageId)}`,
   commands: (repo: string) =>
     request<{ commands: SlashCommandInfo[] }>(
       'GET',
