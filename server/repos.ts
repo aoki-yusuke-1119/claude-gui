@@ -10,6 +10,8 @@ import { errorMessage, HttpError } from './errors'
 export const ROOT_REPO_ID = '.'
 
 const HIDDEN_ENTRIES = new Set(['.git', '.DS_Store'])
+// ツリーにドロップしたファイルを書き込み中の一時フォルダ（server/uploads.ts）。ツリーには出さない
+export const STAGING_PREFIX = '.claude-gui-upload-'
 
 export async function listRepos(): Promise<RepoInfo[]> {
   const entries = await fs.readdir(ROOT_DIR, { withFileTypes: true })
@@ -33,7 +35,7 @@ export async function assertRepo(repo: string): Promise<void> {
   if (!stat?.isDirectory()) throw new HttpError(404, `リポジトリが見つかりません: ${repo}`)
 }
 
-function resolveInRepo(repo: string, relPath: string): string {
+export function resolveInRepo(repo: string, relPath: string): string {
   const base = repoPath(repo)
   const resolved = path.resolve(base, relPath)
   if (resolved !== base && !resolved.startsWith(base + path.sep)) {
@@ -135,7 +137,7 @@ export async function listTree(repo: string, relPath: string): Promise<TreeEntry
   const base = repoPath(repo)
   const dir = resolveInRepo(repo, relPath)
   const dirents = (await fs.readdir(dir, { withFileTypes: true })).filter(
-    (d) => !HIDDEN_ENTRIES.has(d.name)
+    (d) => !HIDDEN_ENTRIES.has(d.name) && !d.name.startsWith(STAGING_PREFIX)
   )
   // ディレクトリは末尾に / を付けて渡さないと `node_modules/` のようなパターンに一致しない
   const queryNames = dirents.map((d) => (d.isDirectory() ? `${d.name}/` : d.name))

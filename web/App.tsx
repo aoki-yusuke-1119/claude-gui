@@ -23,6 +23,7 @@ import { TabBar } from './components/TabBar'
 import { UsagePanel } from './components/UsagePanel'
 import { copyText } from './clipboard'
 import { startDrag } from './drag'
+import { hasFiles } from './dropFiles'
 import { Socket } from './socket'
 import { initialState, reducer } from './state'
 import { storage } from './storage'
@@ -82,6 +83,22 @@ export function App() {
       setRootDir(r.root)
     }, showError)
   }, [showError])
+
+  // ドロップを受け付けない場所にファイルを落としたとき、ブラウザがそのファイルを開いて画面が切り替わらないようにする。
+  // 受け付ける場所（ファイルツリー）は自分で preventDefault するので、ここには届いた時点で処理済みになっている
+  useEffect(() => {
+    const guard = (e: DragEvent) => {
+      if (e.defaultPrevented || !hasFiles(e.dataTransfer)) return
+      e.preventDefault()
+      if (e.type === 'dragover' && e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+    }
+    window.addEventListener('dragover', guard)
+    window.addEventListener('drop', guard)
+    return () => {
+      window.removeEventListener('dragover', guard)
+      window.removeEventListener('drop', guard)
+    }
+  }, [])
 
   useEffect(() => {
     // ストリーミングの差分は1フレーム分まとめて反映し、再描画と Markdown の再解析の回数を抑える
