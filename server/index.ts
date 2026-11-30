@@ -16,6 +16,13 @@ import { assertRepo, listRepos, listTree, openEntry, repoPath, trashEntry } from
 import { isPermissionMode, SessionManager } from './session'
 import { TabStore } from './tabs'
 import { TerminalManager } from './terminal'
+import {
+  cancelAllUploads,
+  cancelUpload,
+  finishUpload,
+  startUpload,
+  writeUploadEntry,
+} from './uploads'
 import { UsageMonitor } from './usage'
 
 const store: TabStore = new TabStore(DATA_FILE, () =>
@@ -154,6 +161,37 @@ async function handleApi(req: http.IncomingMessage, url: URL): Promise<unknown> 
     if (route === '/api/files/open') return { ok: true, ...(await openEntry(repo, relPath)) }
     await trashEntry(repo, relPath)
     return { ok: true }
+  }
+  // ファイルツリーへのドロップでのコピー（server/uploads.ts）
+  if (method === 'POST' && route === '/api/uploads') {
+    const body = await readJson(req)
+    const repo = String(body.repo ?? '')
+    await assertRepo(repo)
+    return startUpload(repo, String(body.dir ?? ''), body.names)
+  }
+  const upload = route.match(/^\/api\/uploads\/([0-9a-f-]{36})(\/finish)?$/)
+  if (upload) {
+    const [, uploadId, finish] = upload
+    if (method === 'PUT' && !finish) {
+      const mtime = Number(url.searchParams.get('mtime'))
+      await writeUploadEntry(
+        uploadId,
+        stringParam(url, 'path'),
+        stringParam(url, 'kind'),
+        Number.isFinite(mtime) && mtime > 0 ? mtime : null,
+        req
+      )
+      return { ok: true }
+    }
+    if (method === 'POST' && finish) {
+      const body = await readJson(req)
+      await finishUpload(uploadId, body.overwrite === true)
+      return { ok: true }
+    }
+    if (method === 'DELETE' && !finish) {
+      await cancelUpload(uploadId)
+      return { ok: true }
+    }
   }
   if (method === 'GET' && route === '/api/commands') {
     const repo = stringParam(url, 'repo')
@@ -360,6 +398,7 @@ export async function startServer(): Promise<{ url: string; close: () => void }>
       usage.stop()
       sessions.closeAll()
       terminals.killAll()
+      cancelAllUploads()
       server.close()
     },
   }

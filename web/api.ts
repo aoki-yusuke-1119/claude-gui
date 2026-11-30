@@ -7,15 +7,40 @@ import type {
   TreeEntry,
 } from '../shared/protocol'
 
-async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
+async function fetchJson<T>(url: string, init: RequestInit): Promise<T> {
+  const res = await fetch(url, init)
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string }
+  if (!res.ok) throw new Error(data.error ?? `${res.status} ${res.statusText}`)
+  return data
+}
+
+function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  return fetchJson<T>(url, {
     method,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string }
-  if (!res.ok) throw new Error(data.error ?? `${res.status} ${res.statusText}`)
-  return data
+}
+
+// ファイルツリーにドロップした項目。path はドロップした位置からの相対パス（区切りは /）、フォルダなら file は null
+export interface UploadEntry {
+  path: string
+  file: File | null
+}
+
+async function uploadEntry(uploadId: string, entry: UploadEntry): Promise<void> {
+  const params = new URLSearchParams({ path: entry.path, kind: entry.file ? 'file' : 'dir' })
+  if (entry.file) params.set('mtime', String(entry.file.lastModified))
+  try {
+    await fetchJson(`/api/uploads/${uploadId}?${params.toString()}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: entry.file ?? undefined,
+    })
+  } catch (error) {
+    // ファイルを読めなかったときは fetch が理由のわからないエラーになるので、どのファイルかを添える
+    throw new Error(`「${entry.path}」をコピーできませんでした: ${(error as Error).message}`)
+  }
 }
 
 export const api = {
@@ -29,6 +54,17 @@ export const api = {
     request<{ ok: true; revealed: boolean }>('POST', '/api/files/open', { repo, path }),
   trashFile: (repo: string, path: string) =>
     request<{ ok: true }>('POST', '/api/files/trash', { repo, path }),
+  // ドロップしたファイルのコピー。開始 → 中身を書き込む → 完了（または中止）の順に呼ぶ
+  startUpload: (repo: string, dir: string, names: string[]) =>
+    request<{ uploadId: string; existing: string[] }>('POST', '/api/uploads', {
+      repo,
+      dir,
+      names,
+    }),
+  uploadEntry,
+  finishUpload: (uploadId: string, overwrite: boolean) =>
+    request<{ ok: true }>('POST', `/api/uploads/${uploadId}/finish`, { overwrite }),
+  cancelUpload: (uploadId: string) => request<{ ok: true }>('DELETE', `/api/uploads/${uploadId}`),
   commands: (repo: string) =>
     request<{ commands: SlashCommandInfo[] }>(
       'GET',

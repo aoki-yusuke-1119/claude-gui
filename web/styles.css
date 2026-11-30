@@ -231,6 +231,19 @@ kbd {
   outline-offset: -1px;
 }
 
+/* ファイルをドラッグ中のコピー先（フォルダの行、行の外ならツリー全体＝リポジトリ直下） */
+.tree-row.drop-target {
+  background: var(--accent-weak);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.tree.drop-root {
+  background: var(--accent-weak);
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+}
+
 .context-menu {
   position: fixed;
   z-index: 30;
