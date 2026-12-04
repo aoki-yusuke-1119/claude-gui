@@ -87,12 +87,24 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [toast])
 
-  useEffect(() => {
-    api.repos().then((r) => {
-      setRepos(r.repos)
-      setRootDir(r.root)
-    }, showError)
+  // ROOT_DIR 直下のリポジトリ一覧。起動後に clone したものは再読込ボタンで反映する。
+  // 続けて押したときに先の応答が後から届いても上書きしないよう、最後に送ったものだけ反映する
+  const reposRequest = useRef(0)
+  const loadRepos = useCallback(() => {
+    const request = ++reposRequest.current
+    api.repos().then(
+      (r) => {
+        if (request !== reposRequest.current) return
+        setRepos(r.repos)
+        setRootDir(r.root)
+      },
+      (error: unknown) => {
+        if (request === reposRequest.current) showError(error)
+      }
+    )
   }, [showError])
+
+  useEffect(() => loadRepos(), [loadRepos])
 
   // ドロップを受け付けない場所にファイルを落としたとき、ブラウザがそのファイルを開いて画面が切り替わらないようにする。
   // 受け付ける場所（ファイルツリー・入力欄）は自分で preventDefault するので、ここには届いた時点で処理済みになっている
@@ -384,6 +396,10 @@ export function App() {
             onChange={(e) => updateActiveTab({ repo: e.target.value })}
           >
             {!activeTab && <option value="">リポジトリ</option>}
+            {/* 再読込でタブのリポジトリが一覧から消えても、先頭の選択肢が選ばれているように見せない */}
+            {activeTab && repos.length > 0 && !repos.some((repo) => repo.id === activeTab.repo) && (
+              <option value={activeTab.repo}>{activeTab.repo}（見つかりません）</option>
+            )}
             {repos.map((repo) => (
               <option key={repo.id} value={repo.id}>
                 {repo.name}
@@ -392,9 +408,11 @@ export function App() {
           </select>
           <button
             className="icon-button"
-            title="ファイルツリーを再読込"
-            disabled={!activeTab}
-            onClick={() => setTreeRefresh((n) => n + 1)}
+            title="リポジトリ一覧とファイルツリーを再読込"
+            onClick={() => {
+              loadRepos()
+              setTreeRefresh((n) => n + 1)
+            }}
           >
             <RefreshIcon />
           </button>
