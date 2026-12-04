@@ -44,6 +44,10 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.0"
   },
+  "resolutions": {
+    "**/app-builder-lib/minimatch": "^11.0.1",
+    "**/@electron/universal/minimatch": "^11.0.1"
+  },
   "build": {
     "appId": "io.github.aoki-yusuke-1119.claude-gui",
     "directories": {
