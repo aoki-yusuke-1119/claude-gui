@@ -432,16 +432,36 @@ kbd {
   cursor: pointer;
   color: var(--muted);
   flex-shrink: 0;
+  /* ドラッグで並べ替えるときにタブ名が選択されないようにする */
+  user-select: none;
 }
 
 .tab:hover {
   background: var(--hover);
 }
 
+.tabs.dragging,
+.tabs.dragging .tab {
+  cursor: grabbing;
+}
+
+.tab.dragging {
+  position: relative;
+  z-index: 1;
+  background: var(--panel);
+  border-color: var(--border);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
 .tab.active {
   background: var(--panel);
   border-color: var(--border);
   color: var(--text);
+}
+
+.tab.menu-open {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .tab-title {

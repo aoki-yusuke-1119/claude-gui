@@ -36,6 +36,13 @@ export interface TabInfo {
   createdAt: number
 }
 
+// タブを ids の順に並べる。ids に無いタブ（並べ替え中に開いたものなど）は元の順で後ろに残し、無い id は無視する
+export function orderTabs<T extends { id: string }>(tabs: T[], ids: string[]): T[] {
+  const byId = new Map(tabs.map((tab) => [tab.id, tab]))
+  const listed = [...new Set(ids)].flatMap((id) => byId.get(id) ?? [])
+  return [...listed, ...tabs.filter((tab) => !listed.includes(tab))]
+}
+
 export interface TreeEntry {
   name: string
   path: string

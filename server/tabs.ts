@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import type { TabInfo } from '../shared/protocol'
+import { orderTabs, type TabInfo } from '../shared/protocol'
 
 // タブ一覧を JSON ファイルに永続化する。会話内容は Claude のセッションファイル側にある
 export class TabStore {
@@ -55,6 +55,14 @@ export class TabStore {
 
   remove(id: string): void {
     this.tabs = this.tabs.filter((t) => t.id !== id)
+    this.save()
+  }
+
+  // 画面でドラッグして決めた並び順にする
+  reorder(ids: string[]): void {
+    const next = orderTabs(this.tabs, ids)
+    if (next.every((t, i) => t === this.tabs[i])) return
+    this.tabs = next
     this.save()
   }
 
