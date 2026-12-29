@@ -84,4 +84,5 @@ export const api = {
     body: Partial<{ repo: string; title: string; permissionMode: PermissionModeOption }>
   ) => request<{ tab: TabInfo }>('PATCH', `/api/tabs/${id}`, body).then((r) => r.tab),
   closeTab: (id: string) => request<{ ok: true }>('DELETE', `/api/tabs/${id}`),
+  reorderTabs: (ids: string[]) => request<{ ok: true }>('PUT', '/api/tabs/order', { ids }),
 }

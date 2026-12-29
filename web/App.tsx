@@ -36,6 +36,10 @@ const MIN_LEFT_WIDTH = 180
 const MAX_LEFT_WIDTH = 720
 const NO_IMAGES: DraftImage[] = []
 
+function omitKeys<T>(record: Record<string, T>, keys: Set<string>): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !keys.has(key)))
+}
+
 function loadDrafts(): Record<string, string> {
   try {
     return JSON.parse(storage.get('drafts') ?? '{}') as Record<string, string>
@@ -201,15 +205,50 @@ export function App() {
       .then((tab) => setActiveTabId(tab.id), showError)
   }
 
-  const closeTab = (id: string) => {
-    if (state.live[id]?.busy && !window.confirm('応答中です。中断してタブを閉じますか？')) return
-    const index = state.tabs.findIndex((t) => t.id === id)
-    const neighbor = state.tabs[index + 1] ?? state.tabs[index - 1] ?? null
-    api.closeTab(id).then(() => {
-      if (id === activeTab?.id) setActiveTabId(neighbor?.id ?? null)
-      setDrafts(({ [id]: _, ...rest }) => rest)
-      setDraftImages(({ [id]: _, ...rest }) => rest)
-    }, showError)
+  // 右クリックメニューの「他のタブを閉じる」などでは、複数のタブをまとめて閉じる
+  const closeTabs = (ids: string[]) => {
+    if (ids.length === 0) return
+    const busy = ids.filter((id) => state.live[id]?.busy).length
+    if (
+      busy > 0 &&
+      !window.confirm(
+        ids.length === 1
+          ? '応答中です。中断してタブを閉じますか？'
+          : `応答中のタブが ${busy} 件あります。中断して閉じますか？`
+      )
+    ) {
+      return
+    }
+    const closing = new Set(ids)
+    // 表示中のタブを閉じるときは、残るタブのうち右側で最も近いもの（無ければ左側）に先に移る。
+    // 閉じ終わるのを待つと、先に届くタブ一覧の通知で表示中のタブが消え、閉じている途中の先頭のタブが一瞬表示される
+    if (activeTab && closing.has(activeTab.id)) {
+      const index = state.tabs.findIndex((t) => t.id === activeTab.id)
+      const next =
+        state.tabs.slice(index + 1).find((t) => !closing.has(t.id)) ??
+        state.tabs.slice(0, Math.max(index, 0)).findLast((t) => !closing.has(t.id)) ??
+        null
+      setActiveTabId(next?.id ?? null)
+    }
+    void Promise.allSettled(ids.map((id) => api.closeTab(id))).then((results) => {
+      const closed = new Set(ids.filter((_, i) => results[i]?.status === 'fulfilled'))
+      setDrafts((prev) => omitKeys(prev, closed))
+      setDraftImages((prev) => omitKeys(prev, closed))
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (failed) showError(failed.reason)
+    })
+  }
+
+  // ドラッグで並べ替えた順は先に画面へ反映し、保存に失敗したら元の並びに戻す
+  const reorderTabs = (ids: string[]) => {
+    const previous = state.tabs.map((t) => t.id)
+    // まだタブを選んでいない（先頭のタブを代わりに表示している）ときも、並べ替えで先頭が変わって表示中のタブが切り替わらないようにする
+    if (activeTab) setActiveTabId(activeTab.id)
+    dispatch({ type: 'reorder_tabs', ids })
+    api.reorderTabs(ids).catch((error: unknown) => {
+      dispatch({ type: 'reorder_tabs', ids: previous })
+      showError(error)
+    })
   }
 
   const openPastSession = (session: PastSession) => {
@@ -443,8 +482,9 @@ export function App() {
           live={state.live}
           activeTabId={activeTab?.id ?? null}
           onSelect={setActiveTabId}
-          onClose={closeTab}
+          onClose={closeTabs}
           onRename={(id, title) => api.updateTab(id, { title }).catch(showError)}
+          onReorder={reorderTabs}
           onNew={newTab}
         >
           <HistoryMenu

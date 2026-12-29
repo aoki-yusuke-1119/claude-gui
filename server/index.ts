@@ -224,6 +224,14 @@ async function handleApi(req: http.IncomingMessage, url: URL): Promise<unknown> 
   if (method === 'POST' && route === '/api/tabs') {
     return { tab: await createTab(await readJson(req)) }
   }
+  if (method === 'PUT' && route === '/api/tabs/order') {
+    const { ids } = await readJson(req)
+    if (!Array.isArray(ids) || !ids.every((id): id is string => typeof id === 'string')) {
+      throw new HttpError(400, 'タブの並び順が不正です')
+    }
+    store.reorder(ids)
+    return { ok: true }
+  }
   const image = route.match(/^\/api\/tabs\/([\w-]+)\/images\/([\w-]+)$/)
   if (image && method === 'GET') {
     const found = sessions.get(image[1]).image(image[2])

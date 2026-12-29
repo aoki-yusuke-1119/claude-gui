@@ -1,4 +1,10 @@
-import type { ServerMessage, TabInfo, TabLiveState, UsageInfo } from '../shared/protocol'
+import {
+  orderTabs,
+  type ServerMessage,
+  type TabInfo,
+  type TabLiveState,
+  type UsageInfo,
+} from '../shared/protocol'
 
 export interface AppState {
   tabs: TabInfo[]
@@ -8,7 +14,11 @@ export interface AppState {
   usage: UsageInfo | null
 }
 
-export type Action = ServerMessage | { type: 'connection'; connected: boolean }
+export type Action =
+  | ServerMessage
+  | { type: 'connection'; connected: boolean }
+  // ドラッグで並べ替えたとき、サーバーからの通知を待たずに画面へ反映する
+  | { type: 'reorder_tabs'; ids: string[] }
 
 export const initialState: AppState = { tabs: [], live: {}, connected: false, usage: null }
 
@@ -34,6 +44,8 @@ export function reducer(state: AppState, action: Action): AppState {
       const live = Object.fromEntries(Object.entries(state.live).filter(([id]) => ids.has(id)))
       return { ...state, tabs: action.tabs, live }
     }
+    case 'reorder_tabs':
+      return { ...state, tabs: orderTabs(state.tabs, action.ids) }
     case 'usage':
       return { ...state, usage: action.usage }
     case 'snapshot':

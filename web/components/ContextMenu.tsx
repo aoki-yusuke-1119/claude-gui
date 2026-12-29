@@ -4,6 +4,7 @@ export interface MenuItem {
   label: string
   onSelect: () => void
   danger?: boolean
+  disabled?: boolean
   separatorBefore?: boolean
 }
 
@@ -71,6 +72,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
           <button
             role="menuitem"
             className={item.danger ? 'danger' : undefined}
+            disabled={item.disabled}
             onClick={() => {
               onClose()
               item.onSelect()
